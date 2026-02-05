@@ -23,6 +23,7 @@
     "date-fns": "^4.1.0",
     "expo": "^54.0.33",
     "expo-blur": "~14.1.5",
+    "expo-build-properties": "~1.0.10",
     "expo-constants": "~17.1.7",
     "expo-device": "^8.0.10",
     "expo-font": "~13.3.2",
@@ -38,7 +39,7 @@
     "expo-symbols": "~0.4.5",
     "expo-system-ui": "~5.0.10",
     "expo-web-browser": "~14.2.0",
-    "react": "19.0.0",
+    "react": "^19.1.0",
     "react-dom": "19.0.0",
     "react-native": "0.81.5",
     "react-native-dotenv": "^3.4.11",
@@ -54,7 +55,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
-    "@types/react": "~19.0.10",
+    "@types/react": "^19.1.0",
     "eslint": "^9.25.0",
     "eslint-config-expo": "~9.2.0",
     "typescript": "~5.8.3"
