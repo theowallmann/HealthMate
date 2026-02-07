@@ -34,16 +34,23 @@ export default function RootLayout() {
                   backgroundColor: COLORS.surface,
                   borderTopColor: COLORS.surfaceLight,
                   borderTopWidth: 1,
-                  height: Platform.OS === 'ios' ? 88 : 60,
-                  paddingBottom: Platform.OS === 'ios' ? 28 : 8,
+                  height: Platform.OS === 'ios' ? 88 : 70,
+                  paddingBottom: Platform.OS === 'ios' ? 28 : 16,
                   paddingTop: 8,
+                  // Ensure tab bar is above Android navigation
+                  position: 'absolute',
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
                 },
                 tabBarActiveTintColor: COLORS.primary,
                 tabBarInactiveTintColor: COLORS.textSecondary,
                 tabBarLabelStyle: {
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: '600',
                 },
+                // Add safe area handling
+                tabBarHideOnKeyboard: true,
               }}
             >
               <Tabs.Screen
@@ -98,6 +105,12 @@ export default function RootLayout() {
                   tabBarIcon: ({ color, size }) => (
                     <Ionicons name="person" size={size} color={color} />
                   ),
+                }}
+              />
+              <Tabs.Screen
+                name="settings"
+                options={{
+                  href: null, // Hide from tab bar
                 }}
               />
             </Tabs>

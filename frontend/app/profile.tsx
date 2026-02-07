@@ -12,9 +12,10 @@ import {
   Platform,
   Linking,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { COLORS } from '../src/constants/colors';
 import { useLanguage } from '../src/hooks/useLanguage';
 import { profileApi, fitbitApi } from '../src/services/api';
@@ -22,6 +23,8 @@ import { profileApi, fitbitApi } from '../src/services/api';
 export default function ProfileScreen() {
   const { t, language, switchLanguage } = useLanguage();
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [isEditing, setIsEditing] = useState(false);
   const [aiGoalText, setAiGoalText] = useState('');
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -551,6 +554,26 @@ export default function ProfileScreen() {
             </View>
           </View>
 
+          {/* Tracking Settings Link */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Einstellungen</Text>
+            <TouchableOpacity 
+              style={styles.settingsLink}
+              onPress={() => router.push('/settings')}
+            >
+              <View style={styles.settingsLinkLeft}>
+                <View style={[styles.settingsIcon, { backgroundColor: COLORS.primary + '20' }]}>
+                  <Ionicons name="options" size={24} color={COLORS.primary} />
+                </View>
+                <View>
+                  <Text style={styles.settingsLinkTitle}>Tracking-Einstellungen</Text>
+                  <Text style={styles.settingsLinkSubtitle}>Was möchtest du tracken?</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={24} color={COLORS.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
           <View style={{ height: 40 }} />
         </ScrollView>
       </KeyboardAvoidingView>
@@ -742,5 +765,35 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 16,
     fontWeight: '600',
+  },
+  settingsLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surface,
+    padding: 16,
+    borderRadius: 16,
+  },
+  settingsLinkLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  settingsIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settingsLinkTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  settingsLinkSubtitle: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginTop: 2,
   },
 });
