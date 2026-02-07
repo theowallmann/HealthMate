@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,9 @@ import {
   KeyboardAvoidingView,
   Platform,
   Switch,
+  AppState,
+  NativeModules,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,6 +22,52 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { COLORS } from '../src/constants/colors';
 import { useLanguage } from '../src/hooks/useLanguage';
 import { appBlockerApi, notificationsApi } from '../src/services/api';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// ============================================
+// ACCESSIBILITY SERVICE INTEGRATION
+// ============================================
+// This code prepares the app for real app blocking functionality
+// using Android's Accessibility Service. In production (installed APK),
+// this will intercept app launches and redirect to this screen.
+
+const ACCESSIBILITY_STORAGE_KEY = '@accessibility_permission_granted';
+
+// Check if accessibility service is enabled (will work when native module is added)
+const checkAccessibilityPermission = async (): Promise<boolean> => {
+  if (Platform.OS !== 'android') return false;
+  
+  try {
+    // Try to use native module if available (for production builds)
+    if (NativeModules.AccessibilityServiceModule) {
+      return await NativeModules.AccessibilityServiceModule.isEnabled();
+    }
+    // Fallback: check stored permission status
+    const stored = await AsyncStorage.getItem(ACCESSIBILITY_STORAGE_KEY);
+    return stored === 'true';
+  } catch (error) {
+    console.log('Accessibility check not available in preview');
+    return false;
+  }
+};
+
+// Open Android Accessibility Settings
+const openAccessibilitySettings = () => {
+  if (Platform.OS === 'android') {
+    // Direct link to Accessibility Settings
+    Linking.openSettings().catch(() => {
+      // Fallback: try specific accessibility settings intent
+      Linking.openURL('android-settings://accessibility').catch(() => {
+        Alert.alert(
+          'Einstellungen öffnen',
+          'Bitte öffne manuell: Einstellungen → Bedienungshilfen → Installierte Dienste → [App Name]'
+        );
+      });
+    });
+  } else {
+    Alert.alert('Hinweis', 'Diese Funktion ist nur auf Android verfügbar');
+  }
+};
 
 const DAYS = [
   { key: 'monday', label: 'Mo' },
@@ -46,6 +95,29 @@ export default function BlockerScreen() {
   const [unlockModalVisible, setUnlockModalVisible] = useState(false);
   const [selectedRule, setSelectedRule] = useState<any>(null);
   const [unlockPassword, setUnlockPassword] = useState('');
+  
+  // Accessibility Service State
+  const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
+  const [permissionBannerDismissed, setPermissionBannerDismissed] = useState(false);
+
+  // Check accessibility permission on mount and when app comes to foreground
+  useEffect(() => {
+    const checkPermission = async () => {
+      const enabled = await checkAccessibilityPermission();
+      setAccessibilityEnabled(enabled);
+    };
+    
+    checkPermission();
+    
+    // Re-check when app comes back to foreground (user might have enabled it)
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        checkPermission();
+      }
+    });
+    
+    return () => subscription.remove();
+  }, []);
 
   // Blocker form state
   const [blockerForm, setBlockerForm] = useState({
@@ -389,6 +461,48 @@ export default function BlockerScreen() {
             <Ionicons name="lock-closed" size={20} color={COLORS.text} />
             <Text style={styles.statusText}>
               {blockerStatus.active_rules.length} Sperre(n) aktiv
+            </Text>
+          </View>
+        )}
+
+        {/* Accessibility Permission Banner */}
+        {!accessibilityEnabled && !permissionBannerDismissed && activeTab === 'blocker' && (
+          <View style={styles.permissionBanner}>
+            <View style={styles.permissionBannerHeader}>
+              <Ionicons name="warning" size={24} color={COLORS.accent} />
+              <Text style={styles.permissionBannerTitle}>Berechtigung erforderlich</Text>
+              <TouchableOpacity 
+                style={styles.permissionBannerClose}
+                onPress={() => setPermissionBannerDismissed(true)}
+              >
+                <Ionicons name="close" size={20} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.permissionBannerText}>
+              Damit die App-Sperre funktioniert, muss die App auf andere Apps zugreifen dürfen. 
+              Aktiviere den Bedienungshilfen-Dienst in den Android-Einstellungen.
+            </Text>
+            <View style={styles.permissionBannerSteps}>
+              <Text style={styles.permissionStepText}>1. Einstellungen → Bedienungshilfen</Text>
+              <Text style={styles.permissionStepText}>2. Installierte Dienste</Text>
+              <Text style={styles.permissionStepText}>3. Diese App aktivieren</Text>
+            </View>
+            <TouchableOpacity 
+              style={styles.permissionBannerButton}
+              onPress={openAccessibilitySettings}
+            >
+              <Ionicons name="settings-outline" size={18} color={COLORS.text} />
+              <Text style={styles.permissionBannerButtonText}>Einstellungen öffnen</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Accessibility Enabled Success Banner */}
+        {accessibilityEnabled && activeTab === 'blocker' && (
+          <View style={styles.successBanner}>
+            <Ionicons name="checkmark-circle" size={20} color={COLORS.success} />
+            <Text style={styles.successBannerText}>
+              Bedienungshilfen aktiviert - App-Sperre ist einsatzbereit
             </Text>
           </View>
         )}
@@ -950,6 +1064,77 @@ const styles = StyleSheet.create({
   statusText: {
     color: COLORS.text,
     fontWeight: '600',
+  },
+  // Accessibility Permission Banner Styles
+  permissionBanner: {
+    backgroundColor: COLORS.accent + '20',
+    borderLeftWidth: 4,
+    borderLeftColor: COLORS.accent,
+    margin: 16,
+    marginBottom: 0,
+    padding: 16,
+    borderRadius: 12,
+  },
+  permissionBannerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  permissionBannerTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.accent,
+    marginLeft: 8,
+    flex: 1,
+  },
+  permissionBannerClose: {
+    padding: 4,
+  },
+  permissionBannerText: {
+    fontSize: 14,
+    color: COLORS.text,
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  permissionBannerSteps: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 12,
+  },
+  permissionStepText: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginBottom: 4,
+  },
+  permissionBannerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.accent,
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  permissionBannerButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.success + '20',
+    margin: 16,
+    marginBottom: 0,
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  successBannerText: {
+    fontSize: 14,
+    color: COLORS.success,
+    flex: 1,
   },
   scrollView: {
     flex: 1,

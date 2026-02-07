@@ -54,6 +54,7 @@ class TrackingSettings(BaseModel):
     # Vital tracking
     track_weight: bool = True
     track_body_fat: bool = False
+    track_bmr_neat: bool = True
     track_sleep: bool = True
     track_sleep_quality: bool = False
     track_morning_energy: bool = False
@@ -62,27 +63,36 @@ class TrackingSettings(BaseModel):
     track_steps: bool = True
     track_workouts: bool = True
     track_calories_burned: bool = True
+    # Calculations
+    show_calorie_breakdown: bool = True
+    # Tab visibility
+    show_dashboard_tab: bool = True
+    show_nutrition_tab: bool = True
+    show_sport_tab: bool = True
+    show_vitals_tab: bool = True
+    show_finance_tab: bool = True
+    show_blocker_tab: bool = True
 
 # Profile Models
 class NutrientGoals(BaseModel):
-    calories: Optional[int] = 2000
-    protein: Optional[int] = 50  # grams
-    carbs: Optional[int] = 250  # grams
-    fat: Optional[int] = 65  # grams
-    fiber: Optional[int] = 25  # grams
-    sugar: Optional[int] = 50  # grams
-    salt: Optional[float] = 6  # grams
-    water: Optional[int] = 2000  # ml
+    calories: Optional[int] = None
+    protein: Optional[int] = None  # grams
+    carbs: Optional[int] = None  # grams
+    fat: Optional[int] = None  # grams
+    fiber: Optional[int] = None  # grams
+    sugar: Optional[int] = None  # grams
+    salt: Optional[float] = None  # grams
+    water: Optional[int] = None  # ml
 
 class VitalGoals(BaseModel):
     target_weight: Optional[float] = None  # kg
     target_body_fat: Optional[float] = None  # %
-    sleep_hours: Optional[float] = 8
-    resting_heart_rate: Optional[int] = 60
+    sleep_hours: Optional[float] = None
+    resting_heart_rate: Optional[int] = None
 
 class SportGoals(BaseModel):
-    daily_steps: Optional[int] = 10000
-    weekly_workouts: Optional[int] = 3
+    daily_steps: Optional[int] = None
+    weekly_workouts: Optional[int] = None
     custom_goals: Optional[List[Dict[str, Any]]] = []
 
 class Profile(BaseModel):
@@ -198,6 +208,39 @@ class SportEntryCreate(BaseModel):
     workouts: Optional[List[Dict]] = []
     custom_metrics: Optional[Dict[str, Any]] = {}
     manual_override: bool = True
+
+# ==================== FINANCE MODELS ====================
+
+class FinanceCategory(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str  # e.g., "Mittagessen", "Kino", "Transport"
+    period: str  # "daily", "weekly", "monthly"
+    budget: Optional[float] = None  # Optional budget limit
+    icon: Optional[str] = "wallet"  # Icon name
+    color: Optional[str] = "#4CAF50"  # Color for the category
+    is_active: bool = True
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class FinanceCategoryCreate(BaseModel):
+    name: str
+    period: str  # "daily", "weekly", "monthly"
+    budget: Optional[float] = None
+    icon: Optional[str] = "wallet"
+    color: Optional[str] = "#4CAF50"
+
+class FinanceEntry(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    category_id: str
+    amount: float
+    description: Optional[str] = None
+    date: str  # YYYY-MM-DD
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class FinanceEntryCreate(BaseModel):
+    category_id: str
+    amount: float
+    description: Optional[str] = None
+    date: str  # YYYY-MM-DD
 
 class WorkoutCreate(BaseModel):
     date: str
@@ -912,13 +955,145 @@ async def get_period_analytics(period: str):
         "tracking_settings": tracking_settings,
     }
 
+# ==================== FINANCE ENDPOINTS ====================
+
+@api_router.get("/finance/categories")
+async def get_finance_categories():
+    """Get all finance categories"""
+    categories = await db.finance_categories.find({"is_active": True}).to_list(100)
+    for cat in categories:
+        cat.pop('_id', None)
+    return categories
+
+@api_router.post("/finance/categories")
+async def create_finance_category(category: FinanceCategoryCreate):
+    """Create a new finance category"""
+    new_cat = FinanceCategory(**category.dict())
+    await db.finance_categories.insert_one(new_cat.dict())
+    return new_cat.dict()
+
+@api_router.put("/finance/categories/{cat_id}")
+async def update_finance_category(cat_id: str, update: Dict):
+    """Update a finance category"""
+    await db.finance_categories.update_one({"id": cat_id}, {"$set": update})
+    updated = await db.finance_categories.find_one({"id": cat_id})
+    if updated:
+        updated.pop('_id', None)
+        return updated
+    raise HTTPException(status_code=404, detail="Kategorie nicht gefunden")
+
+@api_router.delete("/finance/categories/{cat_id}")
+async def delete_finance_category(cat_id: str):
+    """Deactivate a finance category"""
+    await db.finance_categories.update_one({"id": cat_id}, {"$set": {"is_active": False}})
+    return {"message": "Kategorie gelöscht"}
+
+@api_router.get("/finance/entries")
+async def get_finance_entries(category_id: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None):
+    """Get finance entries with optional filters"""
+    query = {}
+    if category_id:
+        query["category_id"] = category_id
+    if start_date and end_date:
+        query["date"] = {"$gte": start_date, "$lte": end_date}
+    elif start_date:
+        query["date"] = {"$gte": start_date}
+    elif end_date:
+        query["date"] = {"$lte": end_date}
+    
+    entries = await db.finance_entries.find(query).sort("date", -1).to_list(1000)
+    for entry in entries:
+        entry.pop('_id', None)
+    return entries
+
+@api_router.post("/finance/entries")
+async def create_finance_entry(entry: FinanceEntryCreate):
+    """Create a new finance entry"""
+    new_entry = FinanceEntry(**entry.dict())
+    await db.finance_entries.insert_one(new_entry.dict())
+    return new_entry.dict()
+
+@api_router.delete("/finance/entries/{entry_id}")
+async def delete_finance_entry(entry_id: str):
+    """Delete a finance entry"""
+    result = await db.finance_entries.delete_one({"id": entry_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Eintrag nicht gefunden")
+    return {"message": "Eintrag gelöscht"}
+
+@api_router.get("/finance/summary/{category_id}")
+async def get_finance_summary(category_id: str):
+    """Get summary for a specific category based on its period"""
+    from datetime import timedelta
+    
+    category = await db.finance_categories.find_one({"id": category_id})
+    if not category:
+        raise HTTPException(status_code=404, detail="Kategorie nicht gefunden")
+    
+    today = datetime.utcnow().date()
+    period = category.get('period', 'monthly')
+    
+    # Calculate period start date
+    if period == 'daily':
+        start_date = today
+    elif period == 'weekly':
+        # Start of current week (Monday)
+        start_date = today - timedelta(days=today.weekday())
+    else:  # monthly
+        start_date = today.replace(day=1)
+    
+    start_str = start_date.strftime("%Y-%m-%d")
+    end_str = today.strftime("%Y-%m-%d")
+    
+    # Get entries for the period
+    entries = await db.finance_entries.find({
+        "category_id": category_id,
+        "date": {"$gte": start_str, "$lte": end_str}
+    }).sort("date", -1).to_list(1000)
+    
+    for entry in entries:
+        entry.pop('_id', None)
+    
+    total_spent = sum(e.get('amount', 0) for e in entries)
+    budget = category.get('budget')
+    remaining = budget - total_spent if budget else None
+    
+    # Get dates with entries
+    days_with_entries = len(set(e.get('date') for e in entries))
+    
+    return {
+        "category": {k: v for k, v in category.items() if k != '_id'},
+        "period_start": start_str,
+        "period_end": end_str,
+        "total_spent": total_spent,
+        "budget": budget,
+        "remaining": remaining,
+        "over_budget": remaining < 0 if remaining is not None else False,
+        "entries": entries,
+        "days_with_entries": days_with_entries,
+        "entry_count": len(entries),
+    }
+
+@api_router.get("/finance/all-summaries")
+async def get_all_finance_summaries():
+    """Get summaries for all active categories"""
+    categories = await db.finance_categories.find({"is_active": True}).to_list(100)
+    summaries = []
+    
+    for category in categories:
+        cat_id = category.get('id')
+        summary = await get_finance_summary(cat_id)
+        summaries.append(summary)
+    
+    return summaries
+
 # ==================== FITBIT ENDPOINTS ====================
 
 @api_router.get("/fitbit/auth-url")
 async def get_fitbit_auth_url():
     """Get Fitbit OAuth authorization URL"""
     # For a mobile app, we'd use a redirect URI that the app can handle
-    redirect_uri = "https://healthmate-113.preview.emergentagent.com/api/fitbit/callback"
+    redirect_uri = "https://wellness-dash-21.preview.emergentagent.com/api/fitbit/callback"
     scope = "activity heartrate sleep weight profile"
     
     auth_url = (
@@ -935,7 +1110,7 @@ async def get_fitbit_auth_url():
 @api_router.get("/fitbit/callback")
 async def fitbit_callback(code: str):
     """Handle Fitbit OAuth callback"""
-    redirect_uri = "https://healthmate-113.preview.emergentagent.com/api/fitbit/callback"
+    redirect_uri = "https://wellness-dash-21.preview.emergentagent.com/api/fitbit/callback"
     
     try:
         async with httpx.AsyncClient() as client:
@@ -1416,6 +1591,126 @@ async def toggle_notification(notif_id: str):
     await db.push_notifications.update_one({"id": notif_id}, {"$set": {"is_active": new_state}})
     
     return {"is_active": new_state}
+
+# ==================== CSV EXPORT ENDPOINT ====================
+
+@api_router.get("/export/csv")
+async def export_data_csv(start_date: Optional[str] = None, end_date: Optional[str] = None):
+    """Export all tracked data as CSV format (returns JSON with CSV strings)"""
+    import io
+    import csv
+    
+    # Default to last 30 days if no dates provided
+    if not end_date:
+        end_date = datetime.now().strftime('%Y-%m-%d')
+    if not start_date:
+        from datetime import timedelta
+        start_date = (datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d')
+    
+    # Get all nutrition entries
+    nutrition_entries = await db.nutrition_entries.find({
+        "date": {"$gte": start_date, "$lte": end_date}
+    }).sort("date", 1).to_list(10000)
+    
+    # Get all vitals entries
+    vitals_entries = await db.vitals.find({
+        "date": {"$gte": start_date, "$lte": end_date}
+    }).sort("date", 1).to_list(10000)
+    
+    # Get all sport entries
+    sport_entries = await db.sport.find({
+        "date": {"$gte": start_date, "$lte": end_date}
+    }).sort("date", 1).to_list(10000)
+    
+    # Get all finance entries
+    finance_entries = await db.finance_entries.find({
+        "date": {"$gte": start_date, "$lte": end_date}
+    }).sort("date", 1).to_list(10000)
+    
+    # Build Nutrition CSV
+    nutrition_csv = io.StringIO()
+    nutrition_writer = csv.writer(nutrition_csv, delimiter=';')
+    nutrition_writer.writerow(['Datum', 'Uhrzeit', 'Beschreibung', 'Kalorien', 'Protein (g)', 'Kohlenhydrate (g)', 'Fett (g)', 'Ballaststoffe (g)', 'Zucker (g)', 'Salz (g)', 'Wasser (ml)'])
+    for entry in nutrition_entries:
+        nutrition_writer.writerow([
+            entry.get('date', ''),
+            entry.get('time', ''),
+            entry.get('description', ''),
+            entry.get('calories', 0),
+            entry.get('protein', 0),
+            entry.get('carbs', 0),
+            entry.get('fat', 0),
+            entry.get('fiber', 0),
+            entry.get('sugar', 0),
+            entry.get('salt', 0),
+            entry.get('water', 0),
+        ])
+    
+    # Build Vitals CSV
+    vitals_csv = io.StringIO()
+    vitals_writer = csv.writer(vitals_csv, delimiter=';')
+    vitals_writer.writerow(['Datum', 'Gewicht (kg)', 'Körperfett (%)', 'BMR (kcal)', 'NEAT (kcal)', 'Schlafbeginn', 'Schlafende', 'Schlafdauer (h)', 'Schlafqualität', 'Morgenenergie', 'Ruhepuls (bpm)'])
+    for entry in vitals_entries:
+        vitals_writer.writerow([
+            entry.get('date', ''),
+            entry.get('weight', ''),
+            entry.get('body_fat', ''),
+            entry.get('basal_metabolic_rate', ''),
+            entry.get('neat', ''),
+            entry.get('sleep_start', ''),
+            entry.get('sleep_end', ''),
+            entry.get('sleep_duration', ''),
+            entry.get('sleep_quality', ''),
+            entry.get('morning_energy', ''),
+            entry.get('resting_heart_rate', ''),
+        ])
+    
+    # Build Sport CSV
+    sport_csv = io.StringIO()
+    sport_writer = csv.writer(sport_csv, delimiter=';')
+    sport_writer.writerow(['Datum', 'Schritte', 'Verbrannte Kalorien', 'Trainingseinheiten', 'Trainingsminuten'])
+    for entry in sport_entries:
+        workouts = entry.get('workouts', [])
+        total_workout_minutes = sum(w.get('duration', 0) or 0 for w in workouts)
+        sport_writer.writerow([
+            entry.get('date', ''),
+            entry.get('steps', 0),
+            entry.get('calories_burned', 0),
+            len(workouts),
+            total_workout_minutes,
+        ])
+    
+    # Build Finance CSV
+    finance_csv = io.StringIO()
+    finance_writer = csv.writer(finance_csv, delimiter=';')
+    finance_writer.writerow(['Datum', 'Kategorie', 'Beschreibung', 'Betrag (€)'])
+    
+    # Get category names
+    categories = await db.finance_categories.find({}).to_list(100)
+    cat_names = {c.get('id'): c.get('name', 'Unbekannt') for c in categories}
+    
+    for entry in finance_entries:
+        finance_writer.writerow([
+            entry.get('date', ''),
+            cat_names.get(entry.get('category_id', ''), 'Unbekannt'),
+            entry.get('description', ''),
+            entry.get('amount', 0),
+        ])
+    
+    return {
+        "start_date": start_date,
+        "end_date": end_date,
+        "nutrition_csv": nutrition_csv.getvalue(),
+        "vitals_csv": vitals_csv.getvalue(),
+        "sport_csv": sport_csv.getvalue(),
+        "finance_csv": finance_csv.getvalue(),
+        "counts": {
+            "nutrition": len(nutrition_entries),
+            "vitals": len(vitals_entries),
+            "sport": len(sport_entries),
+            "finance": len(finance_entries),
+        }
+    }
 
 # ==================== ROOT ENDPOINT ====================
 

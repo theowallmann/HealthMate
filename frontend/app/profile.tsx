@@ -11,6 +11,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Linking,
+  Share,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,7 +19,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { COLORS } from '../src/constants/colors';
 import { useLanguage } from '../src/hooks/useLanguage';
-import { profileApi, fitbitApi } from '../src/services/api';
+import { profileApi, fitbitApi, exportApi } from '../src/services/api';
 
 export default function ProfileScreen() {
   const { t, language, switchLanguage } = useLanguage();
@@ -28,6 +29,7 @@ export default function ProfileScreen() {
   const [isEditing, setIsEditing] = useState(false);
   const [aiGoalText, setAiGoalText] = useState('');
   const [isAiLoading, setIsAiLoading] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   
   const [formData, setFormData] = useState({
     birth_date: '',
@@ -217,6 +219,28 @@ export default function ProfileScreen() {
     );
   };
 
+  const handleExportData = async () => {
+    setIsExporting(true);
+    try {
+      const response = await exportApi.getCsv();
+      const data = response.data;
+      
+      // Create a combined CSV content
+      const combinedCsv = `=== ERNÄHRUNG (${data.counts.nutrition} Einträge) ===\n${data.nutrition_csv}\n\n=== VITALDATEN (${data.counts.vitals} Einträge) ===\n${data.vitals_csv}\n\n=== SPORT (${data.counts.sport} Einträge) ===\n${data.sport_csv}\n\n=== FINANZEN (${data.counts.finance} Einträge) ===\n${data.finance_csv}`;
+      
+      // Use Share API to let user save/share the data
+      await Share.share({
+        message: combinedCsv,
+        title: `HealthMate Export ${data.start_date} bis ${data.end_date}`,
+      });
+      
+    } catch (error) {
+      Alert.alert('Fehler', 'Daten konnten nicht exportiert werden');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const renderGenderSelector = () => (
     <View style={styles.genderSelector}>
       {['male', 'female', 'diverse'].map((gender) => (
@@ -334,7 +358,7 @@ export default function ProfileScreen() {
                     value={formData.calories}
                     onChangeText={(text) => setFormData(prev => ({ ...prev, calories: text }))}
                     keyboardType="numeric"
-                    placeholder="2000"
+                    placeholder="z.B. 2000"
                     placeholderTextColor={COLORS.textSecondary}
                     editable={isEditing}
                   />
@@ -346,7 +370,7 @@ export default function ProfileScreen() {
                     value={formData.protein}
                     onChangeText={(text) => setFormData(prev => ({ ...prev, protein: text }))}
                     keyboardType="numeric"
-                    placeholder="50"
+                    placeholder="z.B. 50"
                     placeholderTextColor={COLORS.textSecondary}
                     editable={isEditing}
                   />
@@ -360,7 +384,7 @@ export default function ProfileScreen() {
                     value={formData.carbs}
                     onChangeText={(text) => setFormData(prev => ({ ...prev, carbs: text }))}
                     keyboardType="numeric"
-                    placeholder="250"
+                    placeholder="z.B. 250"
                     placeholderTextColor={COLORS.textSecondary}
                     editable={isEditing}
                   />
@@ -372,7 +396,7 @@ export default function ProfileScreen() {
                     value={formData.fat}
                     onChangeText={(text) => setFormData(prev => ({ ...prev, fat: text }))}
                     keyboardType="numeric"
-                    placeholder="65"
+                    placeholder="z.B. 65"
                     placeholderTextColor={COLORS.textSecondary}
                     editable={isEditing}
                   />
@@ -386,7 +410,7 @@ export default function ProfileScreen() {
                     value={formData.water}
                     onChangeText={(text) => setFormData(prev => ({ ...prev, water: text }))}
                     keyboardType="numeric"
-                    placeholder="2000"
+                    placeholder="z.B. 2000"
                     placeholderTextColor={COLORS.textSecondary}
                     editable={isEditing}
                   />
@@ -568,6 +592,31 @@ export default function ProfileScreen() {
                 <View>
                   <Text style={styles.settingsLinkTitle}>Tracking-Einstellungen</Text>
                   <Text style={styles.settingsLinkSubtitle}>Was möchtest du tracken?</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={24} color={COLORS.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Data Export Section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Daten</Text>
+            <TouchableOpacity 
+              style={styles.settingsLink}
+              onPress={handleExportData}
+              disabled={isExporting}
+            >
+              <View style={styles.settingsLinkLeft}>
+                <View style={[styles.settingsIcon, { backgroundColor: COLORS.info + '20' }]}>
+                  {isExporting ? (
+                    <ActivityIndicator size="small" color={COLORS.info} />
+                  ) : (
+                    <Ionicons name="download-outline" size={24} color={COLORS.info} />
+                  )}
+                </View>
+                <View>
+                  <Text style={styles.settingsLinkTitle}>Daten exportieren</Text>
+                  <Text style={styles.settingsLinkSubtitle}>Alle Daten als CSV (letzte 30 Tage)</Text>
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={24} color={COLORS.textSecondary} />

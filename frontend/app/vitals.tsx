@@ -26,6 +26,7 @@ export default function VitalsScreen() {
   const queryClient = useQueryClient();
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [modalVisible, setModalVisible] = useState(false);
+  const [bmrModalVisible, setBmrModalVisible] = useState(false);
   const [editField, setEditField] = useState<string | null>(null);
   
   const [formData, setFormData] = useState({
@@ -49,6 +50,86 @@ export default function VitalsScreen() {
     queryKey: ['profile'],
     queryFn: () => profileApi.get().then(res => res.data),
   });
+
+  // Calculate age from birth_date
+  const calculateAge = (birthDate: string | null): number | null => {
+    if (!birthDate) return null;
+    const birth = new Date(birthDate);
+    const today = new Date();
+    let age = today.getFullYear() - birth.getFullYear();
+    const monthDiff = today.getMonth() - birth.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
+      age--;
+    }
+    return age;
+  };
+
+  // BMR Calculation - Mifflin-St Jeor (without body fat)
+  const calculateBMR_MifflinStJeor = (): { value: number | null; formula: string; missingData: string[] } => {
+    const weight = vitals?.weight;
+    const height = profile?.height;
+    const age = calculateAge(profile?.birth_date);
+    const gender = profile?.gender;
+    
+    const missingData: string[] = [];
+    if (!weight) missingData.push('Gewicht');
+    if (!height) missingData.push('Größe (Profil)');
+    if (!age) missingData.push('Geburtsdatum (Profil)');
+    if (!gender) missingData.push('Geschlecht (Profil)');
+    
+    if (missingData.length > 0) {
+      return { value: null, formula: '', missingData };
+    }
+    
+    // Mifflin-St Jeor Equation
+    // Men: BMR = 10 × weight(kg) + 6.25 × height(cm) - 5 × age(y) + 5
+    // Women: BMR = 10 × weight(kg) + 6.25 × height(cm) - 5 × age(y) - 161
+    const genderOffset = gender === 'female' ? -161 : 5;
+    const bmr = Math.round(10 * weight! + 6.25 * height! - 5 * age! + genderOffset);
+    
+    const formula = `10 × ${weight}kg + 6,25 × ${height}cm - 5 × ${age}J ${gender === 'female' ? '- 161' : '+ 5'} = ${bmr} kcal`;
+    
+    return { value: bmr, formula, missingData: [] };
+  };
+
+  // BMR Calculation - Katch-McArdle (with body fat)
+  const calculateBMR_KatchMcArdle = (): { value: number | null; formula: string; missingData: string[] } => {
+    const weight = vitals?.weight;
+    const bodyFat = vitals?.body_fat;
+    
+    const missingData: string[] = [];
+    if (!weight) missingData.push('Gewicht');
+    if (!bodyFat) missingData.push('Körperfett');
+    
+    if (missingData.length > 0) {
+      return { value: null, formula: '', missingData };
+    }
+    
+    // Katch-McArdle Equation
+    // BMR = 370 + 21.6 × LBM (Lean Body Mass)
+    // LBM = weight × (1 - body_fat/100)
+    const lbm = weight! * (1 - bodyFat! / 100);
+    const bmr = Math.round(370 + 21.6 * lbm);
+    
+    const formula = `LBM = ${weight}kg × (1 - ${bodyFat}%/100) = ${lbm.toFixed(1)}kg\nBMR = 370 + 21,6 × ${lbm.toFixed(1)} = ${bmr} kcal`;
+    
+    return { value: bmr, formula, missingData: [] };
+  };
+
+  // Calculate NEAT (Non-Exercise Activity Thermogenesis)
+  // NEAT = BMR × Activity Factor - BMR
+  // Activity Factor: 1.2 (sedentary) to 1.55 (moderate)
+  const calculateNEAT = (bmr: number | null): number | null => {
+    if (!bmr) return null;
+    // Using moderate activity factor of 1.375
+    const tdee = bmr * 1.375;
+    return Math.round(tdee - bmr);
+  };
+
+  const bmrMifflin = calculateBMR_MifflinStJeor();
+  const bmrKatch = calculateBMR_KatchMcArdle();
+  const bestBMR = bmrKatch.value || bmrMifflin.value;
+  const neat = calculateNEAT(bestBMR);
 
   useFocusEffect(
     useCallback(() => {
@@ -167,86 +248,116 @@ export default function VitalsScreen() {
             <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
           ) : (
             <>
-              {/* Body Metrics */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Körperdaten</Text>
-                {renderVitalCard('scale', t('weight'), vitals?.weight, t('kg'), COLORS.info, 'weight')}
-                {renderVitalCard('body', t('bodyFat'), vitals?.body_fat, '%', COLORS.secondary, 'body_fat')}
-              </View>
-
-              {/* Metabolic Data */}
-              {(vitals?.basal_metabolic_rate || vitals?.neat) && (
+              {/* Body Metrics - only show if any tracking enabled */}
+              {(profile?.tracking_settings?.track_weight !== false || 
+                profile?.tracking_settings?.track_body_fat !== false) && (
                 <View style={styles.section}>
-                  <Text style={styles.sectionTitle}>Stoffwechsel</Text>
-                  <View style={styles.metabolicCard}>
-                    <View style={styles.metabolicItem}>
-                      <Ionicons name="flash" size={28} color={COLORS.accent} />
-                      <Text style={styles.metabolicValue}>{vitals?.basal_metabolic_rate || '-'}</Text>
-                      <Text style={styles.metabolicLabel}>{t('bmr')} ({t('kcal')})</Text>
-                    </View>
-                    {vitals?.neat && (
-                      <View style={styles.metabolicItem}>
-                        <Ionicons name="flame" size={28} color={COLORS.calories} />
-                        <Text style={styles.metabolicValue}>{vitals?.neat}</Text>
-                        <Text style={styles.metabolicLabel}>{t('neat')} ({t('kcal')})</Text>
-                      </View>
-                    )}
-                  </View>
+                  <Text style={styles.sectionTitle}>Körperdaten</Text>
+                  {profile?.tracking_settings?.track_weight !== false && 
+                    renderVitalCard('scale', t('weight'), vitals?.weight, t('kg'), COLORS.info, 'weight')}
+                  {profile?.tracking_settings?.track_body_fat !== false && 
+                    renderVitalCard('body', t('bodyFat'), vitals?.body_fat, '%', COLORS.secondary, 'body_fat')}
                 </View>
               )}
 
-              {/* Sleep Data */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Schlaf</Text>
-                <View style={styles.sleepCard}>
-                  <View style={styles.sleepTimeRow}>
-                    <TouchableOpacity 
-                      style={styles.sleepTimeItem}
-                      onPress={() => openEditModal('sleep_start')}
-                    >
-                      <Ionicons name="moon" size={20} color={COLORS.secondary} />
-                      <Text style={styles.sleepTimeLabel}>{t('sleepStart')}</Text>
-                      <Text style={styles.sleepTimeValue}>{vitals?.sleep_start || '--:--'}</Text>
-                    </TouchableOpacity>
-                    <View style={styles.sleepArrow}>
-                      <Ionicons name="arrow-forward" size={20} color={COLORS.textSecondary} />
+              {/* BMR & NEAT Section - always show if tracking enabled */}
+              {profile?.tracking_settings?.track_bmr_neat !== false && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>Stoffwechsel</Text>
+                  <TouchableOpacity 
+                    style={styles.metabolicCard}
+                    onPress={() => setBmrModalVisible(true)}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.metabolicItem}>
+                      <Ionicons name="flash" size={28} color={COLORS.accent} />
+                      <Text style={styles.metabolicValue}>{bestBMR || '-'}</Text>
+                      <Text style={styles.metabolicLabel}>BMR (kcal)</Text>
                     </View>
-                    <TouchableOpacity 
-                      style={styles.sleepTimeItem}
-                      onPress={() => openEditModal('sleep_end')}
-                    >
-                      <Ionicons name="sunny" size={20} color={COLORS.accent} />
-                      <Text style={styles.sleepTimeLabel}>{t('sleepEnd')}</Text>
-                      <Text style={styles.sleepTimeValue}>{vitals?.sleep_end || '--:--'}</Text>
-                    </TouchableOpacity>
-                  </View>
-                  
-                  {vitals?.sleep_duration && (
-                    <View style={styles.sleepDuration}>
-                      <Ionicons name="time" size={24} color={COLORS.primary} />
-                      <Text style={styles.sleepDurationText}>
-                        {vitals.sleep_duration} {t('hours')} {t('sleepDuration')}
+                    <View style={styles.metabolicItem}>
+                      <Ionicons name="flame" size={28} color={COLORS.calories} />
+                      <Text style={styles.metabolicValue}>{neat || '-'}</Text>
+                      <Text style={styles.metabolicLabel}>NEAT (kcal)</Text>
+                    </View>
+                    <View style={styles.metabolicInfoIcon}>
+                      <Ionicons name="information-circle-outline" size={20} color={COLORS.textSecondary} />
+                    </View>
+                  </TouchableOpacity>
+                  {/* Missing data warning */}
+                  {!bestBMR && (
+                    <View style={styles.missingDataBanner}>
+                      <Ionicons name="alert-circle-outline" size={16} color={COLORS.accent} />
+                      <Text style={styles.missingDataText}>
+                        Fehlende Daten: {[...new Set([...bmrMifflin.missingData, ...bmrKatch.missingData])].join(', ')}
                       </Text>
                     </View>
                   )}
                 </View>
+              )}
 
-                {/* Sleep Quality & Morning Energy */}
-                <View style={styles.ratingsCard}>
-                  <TouchableOpacity onPress={() => openEditModal('sleep_quality')}>
-                    {renderRatingBar(t('sleepQuality'), vitals?.sleep_quality)}
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => openEditModal('morning_energy')}>
-                    {renderRatingBar(t('morningEnergy'), vitals?.morning_energy)}
-                  </TouchableOpacity>
+              {/* Sleep Data - only show if sleep tracking enabled */}
+              {profile?.tracking_settings?.track_sleep !== false && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>Schlaf</Text>
+                  <View style={styles.sleepCard}>
+                    <View style={styles.sleepTimeRow}>
+                      <TouchableOpacity 
+                        style={styles.sleepTimeItem}
+                        onPress={() => openEditModal('sleep_start')}
+                      >
+                        <Ionicons name="moon" size={20} color={COLORS.secondary} />
+                        <Text style={styles.sleepTimeLabel}>{t('sleepStart')}</Text>
+                        <Text style={styles.sleepTimeValue}>{vitals?.sleep_start || '--:--'}</Text>
+                      </TouchableOpacity>
+                      <View style={styles.sleepArrow}>
+                        <Ionicons name="arrow-forward" size={20} color={COLORS.textSecondary} />
+                      </View>
+                      <TouchableOpacity 
+                        style={styles.sleepTimeItem}
+                        onPress={() => openEditModal('sleep_end')}
+                      >
+                        <Ionicons name="sunny" size={20} color={COLORS.accent} />
+                        <Text style={styles.sleepTimeLabel}>{t('sleepEnd')}</Text>
+                        <Text style={styles.sleepTimeValue}>{vitals?.sleep_end || '--:--'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                    
+                    {vitals?.sleep_duration && (
+                      <View style={styles.sleepDuration}>
+                        <Ionicons name="time" size={24} color={COLORS.primary} />
+                        <Text style={styles.sleepDurationText}>
+                          {vitals.sleep_duration} {t('hours')} {t('sleepDuration')}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Sleep Quality & Morning Energy */}
+                  {(profile?.tracking_settings?.track_sleep_quality !== false || 
+                    profile?.tracking_settings?.track_morning_energy !== false) && (
+                    <View style={styles.ratingsCard}>
+                      {profile?.tracking_settings?.track_sleep_quality !== false && (
+                        <TouchableOpacity onPress={() => openEditModal('sleep_quality')}>
+                          {renderRatingBar(t('sleepQuality'), vitals?.sleep_quality)}
+                        </TouchableOpacity>
+                      )}
+                      {profile?.tracking_settings?.track_morning_energy !== false && (
+                        <TouchableOpacity onPress={() => openEditModal('morning_energy')}>
+                          {renderRatingBar(t('morningEnergy'), vitals?.morning_energy)}
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
                 </View>
-              </View>
+              )}
 
-              {/* Heart Rate */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Herz</Text>
-                {renderVitalCard('heart', t('restingHeartRate'), vitals?.resting_heart_rate, t('bpm'), COLORS.error, 'resting_heart_rate')}
-              </View>
+              {/* Heart Rate - only show if tracking enabled */}
+              {profile?.tracking_settings?.track_resting_heart_rate !== false && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>Herz</Text>
+                  {renderVitalCard('heart', t('restingHeartRate'), vitals?.resting_heart_rate, t('bpm'), COLORS.error, 'resting_heart_rate')}
+                </View>
+              )}
 
               {/* Source Info */}
               {vitals?.source && vitals.source !== 'manual' && (
@@ -385,6 +496,129 @@ export default function VitalsScreen() {
                   <Text style={styles.saveButtonText}>{t('save')}</Text>
                 )}
               </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* BMR/NEAT Calculation Modal */}
+        <Modal
+          visible={bmrModalVisible}
+          animationType="slide"
+          transparent={true}
+          onRequestClose={() => setBmrModalVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.bmrModalContent}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>BMR & NEAT Berechnung</Text>
+                <TouchableOpacity onPress={() => setBmrModalVisible(false)}>
+                  <Ionicons name="close" size={24} color={COLORS.text} />
+                </TouchableOpacity>
+              </View>
+              
+              <ScrollView style={styles.bmrModalScroll}>
+                {/* Mifflin-St Jeor (without body fat) */}
+                <View style={styles.calculationSection}>
+                  <View style={styles.calculationHeader}>
+                    <Ionicons name="calculator" size={20} color={COLORS.primary} />
+                    <Text style={styles.calculationTitle}>Mifflin-St Jeor Formel</Text>
+                    <Text style={styles.calculationSubtitle}>(ohne Körperfett)</Text>
+                  </View>
+                  
+                  {bmrMifflin.value ? (
+                    <>
+                      <View style={styles.formulaBox}>
+                        <Text style={styles.formulaText}>
+                          BMR = 10 × Gewicht + 6,25 × Größe - 5 × Alter {profile?.gender === 'female' ? '- 161' : '+ 5'}
+                        </Text>
+                      </View>
+                      <View style={styles.calculationResult}>
+                        <Text style={styles.calculationFormula}>{bmrMifflin.formula}</Text>
+                        <Text style={styles.resultValue}>{bmrMifflin.value} kcal/Tag</Text>
+                      </View>
+                    </>
+                  ) : (
+                    <View style={styles.missingDataBox}>
+                      <Ionicons name="alert-circle" size={20} color={COLORS.accent} />
+                      <Text style={styles.missingDataBoxText}>
+                        Fehlende Daten: {bmrMifflin.missingData.join(', ')}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* Katch-McArdle (with body fat) */}
+                <View style={styles.calculationSection}>
+                  <View style={styles.calculationHeader}>
+                    <Ionicons name="calculator" size={20} color={COLORS.secondary} />
+                    <Text style={styles.calculationTitle}>Katch-McArdle Formel</Text>
+                    <Text style={styles.calculationSubtitle}>(mit Körperfett - genauer)</Text>
+                  </View>
+                  
+                  {bmrKatch.value ? (
+                    <>
+                      <View style={styles.formulaBox}>
+                        <Text style={styles.formulaText}>
+                          LBM = Gewicht × (1 - Körperfett/100){'\n'}
+                          BMR = 370 + 21,6 × LBM
+                        </Text>
+                      </View>
+                      <View style={styles.calculationResult}>
+                        <Text style={styles.calculationFormula}>{bmrKatch.formula}</Text>
+                        <Text style={styles.resultValue}>{bmrKatch.value} kcal/Tag</Text>
+                      </View>
+                    </>
+                  ) : (
+                    <View style={styles.missingDataBox}>
+                      <Ionicons name="alert-circle" size={20} color={COLORS.accent} />
+                      <Text style={styles.missingDataBoxText}>
+                        Fehlende Daten: {bmrKatch.missingData.join(', ')}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* NEAT Explanation */}
+                <View style={styles.calculationSection}>
+                  <View style={styles.calculationHeader}>
+                    <Ionicons name="flame" size={20} color={COLORS.calories} />
+                    <Text style={styles.calculationTitle}>NEAT</Text>
+                    <Text style={styles.calculationSubtitle}>(Non-Exercise Activity Thermogenesis)</Text>
+                  </View>
+                  
+                  <View style={styles.formulaBox}>
+                    <Text style={styles.formulaText}>
+                      NEAT = BMR × Aktivitätsfaktor - BMR{'\n'}
+                      (Aktivitätsfaktor: 1,375 für moderate Aktivität)
+                    </Text>
+                  </View>
+                  
+                  {neat ? (
+                    <View style={styles.calculationResult}>
+                      <Text style={styles.calculationFormula}>
+                        NEAT = {bestBMR} × 1,375 - {bestBMR} = {neat} kcal
+                      </Text>
+                      <Text style={styles.resultValue}>{neat} kcal/Tag</Text>
+                    </View>
+                  ) : (
+                    <View style={styles.missingDataBox}>
+                      <Ionicons name="alert-circle" size={20} color={COLORS.accent} />
+                      <Text style={styles.missingDataBoxText}>
+                        BMR wird benötigt um NEAT zu berechnen
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* Info Box */}
+                <View style={styles.infoBox}>
+                  <Ionicons name="information-circle" size={20} color={COLORS.info} />
+                  <Text style={styles.infoBoxText}>
+                    BMR (Basal Metabolic Rate) ist dein Grundumsatz - die Energie die dein Körper in Ruhe verbraucht.
+                    NEAT sind die Kalorien die du durch Alltagsaktivitäten (nicht Sport) verbrauchst.
+                  </Text>
+                </View>
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -641,5 +875,112 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 18,
     fontWeight: '700',
+  },
+  // BMR/NEAT Styles
+  metabolicInfoIcon: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+  },
+  missingDataBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.accent + '20',
+    padding: 10,
+    borderRadius: 8,
+    marginTop: 8,
+    gap: 8,
+  },
+  missingDataText: {
+    fontSize: 12,
+    color: COLORS.accent,
+    flex: 1,
+  },
+  bmrModalContent: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '90%',
+    paddingBottom: Platform.OS === 'ios' ? 34 : 20,
+  },
+  bmrModalScroll: {
+    padding: 16,
+  },
+  calculationSection: {
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+  },
+  calculationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  calculationTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  calculationSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  formulaBox: {
+    backgroundColor: COLORS.background,
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 12,
+  },
+  formulaText: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    lineHeight: 20,
+  },
+  calculationResult: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.surface,
+    paddingTop: 12,
+  },
+  calculationFormula: {
+    fontSize: 14,
+    color: COLORS.text,
+    marginBottom: 8,
+    lineHeight: 22,
+  },
+  resultValue: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  missingDataBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.accent + '15',
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
+  },
+  missingDataBoxText: {
+    fontSize: 13,
+    color: COLORS.accent,
+    flex: 1,
+  },
+  infoBox: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.info + '15',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+    gap: 10,
+  },
+  infoBoxText: {
+    fontSize: 13,
+    color: COLORS.info,
+    flex: 1,
+    lineHeight: 18,
   },
 });
